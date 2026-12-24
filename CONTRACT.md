@@ -102,6 +102,7 @@ export default defineNuxtPlugin(() => {
     sources: createUserSources({
       authentication: useAuthentication(), identity: useIdentity(), authorisation: useAuthorisation(),
       profile: useProfile(), profileNames: useProfileNames(), forgetProfileNames, request: $fetch,
+      invitationAudiences: 'iam-integration',        // omit without IAM Integration
     }),
   })
 })
@@ -137,7 +138,7 @@ type UserReadiness =
   | { status: 'limited', unavailable: UserFeature[] }        // optional bindings absent
   | { status: 'unavailable', missing: (keyof UserSources)[] } // a required binding is absent or incompatible
 
-type UserFeature = 'name-search' | 'invitation-issue' | 'configuration' | 'activity' | 'reports'
+type UserFeature = 'name-search' | 'member-filters' | 'invitation-issue' | 'configuration' | 'activity' | 'reports'
   | 'diagnostics' | 'embedded-access-review' | 'embedded-change' | 'embedded-reauthentication'
 ```
 
@@ -171,6 +172,8 @@ A source is User's receiving port for one owner. Sources are structural: an owne
 type Id = string                       // source identifier, opaque to User
 type Instant = string                  // UTC, ISO 8601
 
+type AuthenticationRequirement = { minimumLevel?: 'aal1' | 'aal2', phishingResistant?: boolean, maxAuthenticationAgeSeconds?: number }
+
 type SourceResult<T> =
   | { ok: true, value: T, coverage: 'complete' | 'partial' | 'unknown',
       observedAt?: Instant, revision?: string, nextCursor?: string }
@@ -184,7 +187,7 @@ interface SourceFailure {
   messageKey?: string
   reason?: string
   certainty: 'no-effect' | 'committed' | 'unknown'
-  requirement?: { level: 'aal1' | 'aal2', phishingResistant?: boolean, maxAgeSeconds?: number }
+  requirement?: AuthenticationRequirement             // Authentication's shape; adapters map others to it
   retryAfterSeconds?: number
   statusReference?: string
 }
@@ -221,7 +224,7 @@ interface UserSources {
   views?: {
     accessReview?: Component                   // props { groupId }; emits changed, error
     change?: Component                         // props { changeId }; emits changed, error
-    reauthenticate?: Component                 // props { requirement }; emits completed, cancelled
+    reauthenticate?: Component                 // AuthenticationReauthenticate, or one with its props and events (§11.1)
   }
 }
 ```
@@ -247,25 +250,26 @@ type UserSession =
 type MembershipState = 'active' | 'paused' | 'suspended' | 'ended'
 type MemberFilter = 'kind' | 'state' | 'standing' | 'effective-interval' | 'owner'
 type MemberSort = 'started' | 'created' | 'state' | 'reference'
+type Standing = 'reserved' | 'active' | 'paused' | 'suspended' | 'closure-pending' | 'closed' | 'retired'
 
 interface MembershipRow {
   membershipId: Id, identityId: Id, groupId: Id, revision: number
   kind: 'member' | 'guest', state: MembershipState, owner: boolean
   startsAt: Instant, endsAt: Instant | null, endedAt: Instant | null
   endReason: string | null, reasonCode: string | null, createdAt: Instant
-  standing?: string                            // principal standing; absent means unknown, never active
+  standing: Standing | null                    // principal standing; null means not disclosed, never active
 }
 
 interface MemberQuery extends Page {
   groupId: Id
-  kinds?: ('member' | 'guest')[], states?: MembershipState[], standings?: string[]
+  kinds?: ('member' | 'guest')[], states?: MembershipState[], standings?: Standing[]
   effectiveFrom?: Instant, effectiveTo?: Instant, owner?: boolean
   sort: MemberSort, direction: 'asc' | 'desc'
 }
 
 interface IdentitySource {
-  readonly memberFilters: readonly MemberFilter[]   // what the bound source applies before pagination
-  readonly memberSorts: readonly MemberSort[]       // at least 'created' and 'state'
+  readonly memberFilters: readonly MemberFilter[]   // applied before pagination; a conforming source declares all
+  readonly memberSorts: readonly MemberSort[]       // a conforming source declares all
   self(read: Read): Promise<SourceResult<{
     principalId: Id
     groups: { groupId: Id, tenantId: Id, name?: string, kind: 'personal' | 'standard',
@@ -321,6 +325,8 @@ interface ChangeRow {
   state: 'requested' | 'held' | 'applied' | 'rejected' | 'cancelled' | 'expired'
 }
 ```
+
+A conforming source meets the membership query of §11.1. One declaring fewer filters or sorts gives `limited` readiness (`member-filters`) and does not meet acceptance.
 
 Identity has no approve or reject operation. A change that needs a decision is decided by the external procedure; User shows its status, and offers execute, cancel or objection where the caller may use them.
 
@@ -380,7 +386,7 @@ interface PeopleSource {
 }
 ```
 
-Labels are requested with Profile's `administration` purpose and the selected group. `attributes` holds only what Profile discloses to the caller. `createUserSources` implements `findByName` with `request` on Profile's published `POST /api/profile/group-member-names`.
+Labels are requested with Profile's `administration` purpose and the selected group. `attributes` holds only what Profile discloses to the caller. `createUserSources` implements `findByName` with `useProfile().groupMemberNames`, or with `request` on `POST /api/profile/group-member-names` where the client lacks that method (§11.1). A conforming source declares every filter in `nameFilters`.
 
 ### 4.6 Other sources
 
@@ -402,7 +408,7 @@ interface ReportsSource {
 interface DiagnosticsSource { submit(diagnostic: UserDiagnostic): void }
 ```
 
-`destination` is the only contact value User ever handles. It is passed to `prepareAudience` and nowhere else, and is discarded as soon as that call settles. The source is provided by the composition that owns recipient resolution and delivery; User never sends a message, resolves a recipient or handles a token. Without this source, invitation issue is unavailable and User says so; listing, revoking and deciding remain.
+`destination` is the only contact value User ever handles. It is passed to `prepareAudience` and nowhere else, and is discarded as soon as that call settles. The source is provided by the composition that owns recipient resolution and delivery: `createUserSources` supplies it for IAM Integration (§11.1), or the host supplies an equivalent binding. User never sends a message, resolves a recipient or handles a token. Without this source, invitation issue is unavailable and User says so; listing, revoking and deciding remain.
 
 `allowedActions` is optional. Without it, User offers an action when the source record's state permits it, the source decides, and a `forbidden` answer removes that action until the next refresh. A shown control is never evidence of permission.
 
@@ -533,7 +539,7 @@ A return path, where the owner accepts one, is an internal path on the same orig
 
 ### 7.1 Directory
 
-- Default query: all current memberships the caller may see, sorted by `started` descending where the source declares it, else `created` descending. The source breaks ties by opaque identifier. Former members appear only when expressly selected and the source discloses them.
+- Default query: all current memberships the caller may see, sorted by `started` descending (`created` descending from a non-conforming source). The source breaks ties by opaque identifier. Former members appear only when expressly selected and the source discloses them.
 - Filters and sorts apply to the whole authorised group before pagination. Different fields combine with AND, values of one field with OR.
 - Only filters in `identity.memberFilters` and sorts in `identity.memberSorts` are rendered. An unsupported one passed programmatically is `user.input-invalid`. User never filters or sorts one page and presents it as the group.
 - Exact reference search reads one membership by its identifier.
@@ -582,7 +588,7 @@ Identity and Authorisation queues are separate, labelled by source, with no comb
 
 ### 7.7 Step-up
 
-On `insufficient-assurance`, User shows `views.reauthenticate`, or navigates to the `step-up` task with a safe return path. In place, it keeps the action, target, form values and scope in memory. After returning, it re-reads the target, shows changed facts and requires a new explicit submission. After full navigation no draft is restored. Cancelling changes nothing.
+On `insufficient-assurance`, User shows `views.reauthenticate` with the failure's `requirement`, or navigates to the `step-up` task with a safe return path. In place, it keeps the action, target, form values and scope in memory. After returning, it re-reads the target, shows changed facts and requires a new explicit submission. After full navigation no draft is restored. Cancelling changes nothing.
 
 ### 7.8 Submission, idempotency and recovery
 
@@ -707,21 +713,60 @@ User consumes these published contracts (entries in [RESOURCES.md](RESOURCES.md)
 
 | Provider and contract | Operations | Information and authoritative owner | Permission | On failure or absence |
 |---|---|---|---|---|
-| Identity `2` | `useIdentity()`: `selfMe`, `groupsGet`, `membershipsList`/`Get`/`Pause`/`Resume`/`Leave`/`Suspend`/`Restore`/`Remove`/`Schedule`, `invitationsList`/`Revoke`/`DecideAcceptance`, the invitation issue method, `joinRequestsList`/`Decide`, `changesList`/`Get`/`Cancel`/`Execute`/`Object`, `operationsStatus` | Groups, memberships, invitations, requests, changes: Identity | §9 | Workspace unavailable without the binding; otherwise the affected section |
-| Authentication `2` | `useAuthentication()`: principal, `isAuthenticated`, `ready`, assurance; `safeRedirectPath`; step-up screen | Session and assurance: Authentication | Signed in | Signed out: nothing protected is shown |
+| Identity `2`, with §11.1 | `useIdentity()`: `selfMe`, `groupsGet`, `membershipsList`/`Get`/`Pause`/`Resume`/`Leave`/`Suspend`/`Restore`/`Remove`/`Schedule`, `invitationsList`/`Revoke`/`DecideAcceptance`, the invitation issue method, `joinRequestsList`/`Decide`, `changesList`/`Get`/`Cancel`/`Execute`/`Object`, `operationsStatus` | Groups, memberships, invitations, requests, changes: Identity | §9 | Workspace unavailable without the binding; otherwise the affected section |
+| Authentication `2`, with §11.1 | `useAuthentication()`: principal, `isAuthenticated`, `ready`, assurance; `safeRedirectPath`; step-up screen; `AuthenticationReauthenticate` | Session and assurance: Authentication | Signed in | Signed out: nothing protected is shown |
 | Authorisation `5` | `useAuthorisation()`: assignments, grants, group access, tenant roles, changes, `requestChange`, `executeChange`, `cancelChange`, `getCommandResult`; owner components | Access: Authorisation | §9 | Access sections unavailable; membership work continues |
-| Profile `3` | `useProfileNames().displayName`, `forgetProfileNames`, `useProfile().person`, `POST /api/profile/group-member-names` | Names, attributes, disclosure: Profile | Directory membership and purpose | Named mode: name search unavailable, neutral labels |
+| Profile `3`, with §11.1 | `useProfileNames().displayName`, `forgetProfileNames`, `useProfile().person`, `useProfile().groupMemberNames` | Names, attributes, disclosure: Profile | Directory membership and purpose | Named mode: name search unavailable, neutral labels |
 | UI | Shared components | Presentation primitives: UI | None | Composition fails |
 | Theme Manager `SemanticPresentationTheme` `1` | Semantic classes and styles | Theme: Theme Manager | None | Unstyled but operable |
 | Error Normalisation `1` | `normaliseError` | Error projection | None | Composition fails |
 | Clock `1` | Parsing, formatting, zone resolution | Time formatting | None | Times shown as unavailable; scheduling unavailable |
-| Invitation audience binding (host composition or IAM Integration) | `prepareAudience` | Recipient and delivery: that composition with Notifications and Identity | Its own | Invitation issue unavailable |
+| Invitation audience binding: IAM Integration, with §11.1, or an equivalent host binding | `prepareInvitationAudience` | Recipient and delivery: that composition with Notifications and Identity | Its own | Invitation issue unavailable |
 | Configuration `2`, Audit `1`, Reporting `1`, Logging `1` | Effective settings; evidence query; report list; diagnostic intake, each through its source | Owned by each | Each owner's | Optional enrichment omitted; core work unaffected |
 | Help `1`, Localisation `1` | Resource contribution | Content: User | None | Shipped messages and labels remain |
 
 Ordering: a read follows context selection; a write follows a current read of its target; an audience is prepared before an invitation is issued. Consistency is the source's: User holds no transaction across owners and performs no compensation.
 
 `createUserSources(clients)` maps these clients to §4. It maps errors by owner code into `SourceFailure.category` and adds no authority, retry or cache. It reports as `memberFilters` and `memberSorts` only what the bound Identity client accepts.
+
+### 11.1 Provider interfaces User requires
+
+The owners' design records require these; their root contracts do not yet publish them. Each is additive. The owner's published contract governs once it exists, and a difference from this section is reconciled here before User relies on it. Substitutes implement them as written.
+
+**Identity: membership directory** (`membershipsList`, `GET /groups/:groupId/members`):
+
+```ts
+type MembershipListInput = { groupId: Id,
+  kinds?: ('member' | 'guest')[], states?: MembershipState[], standings?: Standing[],
+  effectiveFrom?: Instant, effectiveTo?: Instant, owner?: boolean,
+  sort?: 'started' | 'created' | 'state' | 'reference', direction?: 'asc' | 'desc', cursor?: string, limit?: number }
+// → Result<(MembershipRecord & { standing: Standing | null })[]>
+```
+
+Without `states`, ended memberships are excluded. The effective interval selects memberships whose start-to-end period overlaps it. Fields combine with AND and values with OR, before pagination, tie-broken by membership ID. HTTP repeats `kind`, `state` and `standing`. A standing filter never matches an undisclosed standing.
+
+**Profile: group member names** (`useProfile().groupMemberNames`, `POST /api/profile/group-member-names`):
+
+```ts
+type GroupMemberNamesInput = { groupId: Id, prefix: string, sort?: 'membership' | 'joined-ascending' | 'joined-descending',
+  filters?: Pick<MembershipListInput, 'kinds' | 'states' | 'standings' | 'effectiveFrom' | 'effectiveTo' | 'owner'>,
+  pageSize?: number, cursor?: string }
+// → { groupId, matches: { membershipId, subjectId, displayName }[], complete, nextCursor, sourceRevision, observedAt }
+```
+
+Filters mean what they mean for Identity and are applied before matching.
+
+**IAM Integration: invitation audience** (`POST /api/iam/invitation-audiences`):
+
+```ts
+type InvitationAudienceInput = { groupId: Id, requestId: string /* 1–128 */ }
+  & ({ inviteeIdentityId: Id } | { destination: string /* one email address, at most 254 */ })
+// → { audienceRef: IdentityRef, expiresAt: Instant }
+```
+
+The caller is signed in, same-origin and holds `identity.invitations:manage` on the group. The reference is bound to the group and inviter and serves one invitation; unused, it expires within 30 minutes. The same `requestId` and content returns the same reference; other content is a conflict. No response reveals whether a destination has an account. The destination is erased after delivery hand-off, revocation or expiry. Refusals use IAM Integration's error codes.
+
+**Authentication: step-up component** `AuthenticationReauthenticate`: optional property `requirement: AuthenticationRequirement`; emits `completed` (no payload) only once the rotated session satisfies it, and `cancelled`. It navigates nowhere else.
 
 ## 12. Substitutes for consumers
 
@@ -763,20 +808,23 @@ A deprecated item keeps working for the rest of its major version and is recorde
 
 ## 15. Implementation status and open reconciliation
 
-**Status:** nothing is implemented. The items below are provider contracts that do not yet give what the design needs. They do not block building User against substitutes. Until each is resolved in the owning repository, the stated behaviour applies; User must not work around them with private interfaces.
+**Status:** nothing is implemented.
+
+**Awaiting provider publication.** User's requirements are settled in §11.1. The providers' root contracts must publish them before real integration can be accepted; User must not work around a missing one with private interfaces.
+
+| Provider | To publish | Until then |
+|---|---|---|
+| Identity | Membership filters, sorts and member standing | Only substitutes meet group-wide filtering (design gate G3) |
+| Profile | Name query filters and `useProfile().groupMemberNames` | The adapter uses the published route; a query with filters is refused |
+| IAM Integration | Invitation audience operation | The host supplies `invitationDelivery`, or invitation issue is unavailable |
+| Authentication | `AuthenticationReauthenticate` property and events | Step-up by navigation |
+
+**Other open items:**
 
 | Provider | Gap | Behaviour until resolved |
 |---|---|---|
-| Identity | Member list publishes no kind, state, standing, interval or owner filter, no start-date or reference sort, and no statement on ended memberships | Those filters and sorts are not offered; default `created` descending |
-| Identity | `MembershipRecord` carries no principal standing | Standing shown as unknown |
-| Identity | Invitation issue client method name is ambiguous between `joining.invite` and `invitations.invite`; no delivery status | The adapter accepts either name; delivery is not shown |
-| Identity, Profile | The name query publishes no structural filter input, although the Profile design includes one; no batch membership read | `nameFilters` is empty: name search and structural filters are alternatives |
-| Profile | `useProfile()` has no group member name method | The adapter calls the published route |
+| Identity | Invitation issue client method name is ambiguous between `joining.invite` and `invitations.invite`; no delivery status; no statement of a batch membership read | The adapter accepts either name; delivery is not shown; name matches are read individually |
 | Authorisation | No browser permission pre-query | Actions offered by record state; the source decides |
-| Authentication | `AuthenticationReauthenticate` props and events unpublished | Step-up by navigation unless the host supplies `views.reauthenticate` |
-| IAM Integration | No published invitation audience binding | The host supplies `invitationDelivery`; invitation issue is otherwise unavailable |
 | UI | No date input or dialog; no versioned capability contract | Accessible native elements styled with semantic classes |
 | Theme Manager | Single-call composition not yet available | Host applies the published styles |
 | Logging | No browser intake | Host-mediated `diagnostics` source |
-
-Acceptance gate G3 for group-wide structural filtering depends on the Identity items.
