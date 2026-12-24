@@ -44,8 +44,7 @@
     },
     {
       "capability": "UI",
-      "contractVersion": null,
-      "contractStatus": "unpublished",
+      "contractVersion": "1",
       "optional": false,
       "purpose": "Shared accessible components"
     },
