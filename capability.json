@@ -1,0 +1,187 @@
+{
+  "schemaVersion": "1",
+  "name": "@nuxt-layers/user",
+  "version": "0.0.0",
+  "classification": "presentation",
+  "status": "target-contract",
+  "provides": [
+    {
+      "capability": "UserAdministration",
+      "contractVersion": "1",
+      "interfaces": [
+        "user-administration",
+        "membership-presentation",
+        "help-resources",
+        "internationalisation-resources",
+        "user-presentation-errors"
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "capability": "Identity",
+      "contractVersion": "2",
+      "optional": false,
+      "purpose": "Authoritative groups, memberships, invitations, join requests and governed changes"
+    },
+    {
+      "capability": "Authentication",
+      "contractVersion": "2",
+      "optional": false,
+      "purpose": "Signed-in session, assurance and step-up"
+    },
+    {
+      "capability": "Authorisation",
+      "contractVersion": "5",
+      "optional": false,
+      "purpose": "Access information and governed access changes"
+    },
+    {
+      "capability": "Profile",
+      "contractVersion": "3",
+      "optional": true,
+      "purpose": "Required in named-directory mode: permitted names, group member name search and preferences"
+    },
+    {
+      "capability": "UI",
+      "contractVersion": null,
+      "contractStatus": "unpublished",
+      "optional": false,
+      "purpose": "Shared accessible components"
+    },
+    {
+      "capability": "SemanticPresentationTheme",
+      "contractVersion": "1",
+      "optional": false,
+      "purpose": "Semantic theme"
+    },
+    {
+      "capability": "ErrorNormalisation",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "normalise-error"
+      ],
+      "purpose": "Safe presentation error projection"
+    },
+    {
+      "capability": "Clock",
+      "contractVersion": "1",
+      "optional": false,
+      "interfaces": [
+        "temporal-formatting"
+      ],
+      "purpose": "Temporal formatting and zone resolution"
+    },
+    {
+      "capability": "IAMIntegration",
+      "contractVersion": null,
+      "contractStatus": "unpublished",
+      "optional": true,
+      "purpose": "Invitation audience binding and coordinated owner cases"
+    },
+    {
+      "capability": "Configuration",
+      "contractVersion": "2",
+      "optional": true,
+      "purpose": "Managed presentation settings"
+    },
+    {
+      "capability": "Audit",
+      "contractVersion": "1",
+      "optional": true,
+      "purpose": "Authorised evidence view"
+    },
+    {
+      "capability": "Reporting",
+      "contractVersion": "1",
+      "optional": true,
+      "purpose": "Authorised report selection"
+    },
+    {
+      "capability": "Logging",
+      "contractVersion": "1",
+      "optional": true,
+      "purpose": "Redacted presentation diagnostics"
+    },
+    {
+      "capability": "Help",
+      "contractVersion": "1",
+      "optional": true,
+      "purpose": "Discovery of contributed help"
+    },
+    {
+      "capability": "Localisation",
+      "contractVersion": "1",
+      "optional": true,
+      "purpose": "Translation workflow for contributed messages"
+    }
+  ],
+  "publicExports": [
+    ".",
+    "./contracts",
+    "./adapters",
+    "./capability",
+    "./presentation",
+    "./tailwind.css",
+    "./i18n",
+    "./help"
+  ],
+  "ports": [
+    {
+      "port": "SessionSource",
+      "optional": false,
+      "purpose": "Signed-in session"
+    },
+    {
+      "port": "IdentitySource",
+      "optional": false,
+      "purpose": "Groups, memberships, invitations, join requests and changes"
+    },
+    {
+      "port": "AccessSource",
+      "optional": false,
+      "purpose": "Access information and governed changes"
+    },
+    {
+      "port": "PeopleSource",
+      "optional": true,
+      "purpose": "Required in named-directory mode"
+    },
+    {
+      "port": "InvitationDeliverySource",
+      "optional": true,
+      "purpose": "Required to issue invitations"
+    },
+    {
+      "port": "ClockPort",
+      "optional": true,
+      "purpose": "Display clock"
+    },
+    {
+      "port": "ConfigurationSource",
+      "optional": true,
+      "purpose": "Managed settings"
+    },
+    {
+      "port": "ActivitySource",
+      "optional": true,
+      "purpose": "Audit evidence"
+    },
+    {
+      "port": "ReportsSource",
+      "optional": true,
+      "purpose": "Report selection"
+    },
+    {
+      "port": "DiagnosticsSource",
+      "optional": true,
+      "purpose": "Host-mediated diagnostics"
+    }
+  ],
+  "integration": {
+    "contract": "CONTRACT.md is the target contract; nothing is implemented.",
+    "composition": "The host extends the layer and calls composeUser once on the client with sources built from the owners' published clients.",
+    "standalone": "Without its required sources the layer reports unavailable and shows no protected content."
+  }
+}
