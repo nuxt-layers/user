@@ -357,7 +357,7 @@ interface GrantRow { id: Id, grantee: { kind: 'principal', principalId: Id } | {
   resource: { owner: Id, type: Id, id: Id }, permissions: string[], validFrom: Instant, expiresAt: Instant,
   state: 'active' | 'restricted' | 'revoked' | 'expired', purpose: string }
 interface AccessChangeRow { id: Id, commandId: string, requesterId: Id, beneficiaryId?: Id, risk: string,
-  digest: Digest, target: { kind: string } & Record<string, unknown>, expiresAt: Instant, committedAt?: Instant,
+  digest: Digest, intent: { target: { kind: string } & Record<string, unknown> }, expiresAt: Instant, committedAt?: Instant,
   procedureRef?: Id, state: 'recorded' | 'committed' | 'refused' | 'cancelled' | 'expired' }
 ```
 
