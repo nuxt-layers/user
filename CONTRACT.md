@@ -410,7 +410,7 @@ interface DiagnosticsSource { submit(diagnostic: UserDiagnostic): void }
 
 `destination` is the only contact value User ever handles. It is passed to `prepareAudience` and nowhere else, and is discarded as soon as that call settles. The source is provided by the composition that owns recipient resolution and delivery: `createUserSources` supplies it for IAM Integration (§11.1), or the host supplies an equivalent binding. User never sends a message, resolves a recipient or handles a token. Without this source, invitation issue is unavailable and User says so; listing, revoking and deciding remain.
 
-`allowedActions` is optional. Without it, User offers an action when the source record's state permits it, the source decides, and a `forbidden` answer removes that action until the next refresh. A shown control is never evidence of permission.
+`allowedActions` is optional. The host may build it from Authorisation's `explainAccess` for the caller's own access. Without it, User offers an action when the source record's state permits it, the source decides, and a `forbidden` answer removes that action until the next refresh. A shown control is never evidence of permission.
 
 ```ts
 type UserActionId = 'invite' | 'revoke-invitation' | 'decide-acceptance' | 'decide-join-request'
@@ -713,11 +713,11 @@ User consumes these published contracts (entries in [RESOURCES.md](RESOURCES.md)
 
 | Provider and contract | Operations | Information and authoritative owner | Permission | On failure or absence |
 |---|---|---|---|---|
-| Identity `2`, with §11.1 | `useIdentity()`: `selfMe`, `groupsGet`, `membershipsList`/`Get`/`Pause`/`Resume`/`Leave`/`Suspend`/`Restore`/`Remove`/`Schedule`, `invitationsList`/`Revoke`/`DecideAcceptance`, the invitation issue method, `joinRequestsList`/`Decide`, `changesList`/`Get`/`Cancel`/`Execute`/`Object`, `operationsStatus` | Groups, memberships, invitations, requests, changes: Identity | §9 | Workspace unavailable without the binding; otherwise the affected section |
+| Identity `2`, with §11.1 | `useIdentity()`: `selfMe`, `groupsGet`, `membershipsList`/`Get`/`Pause`/`Resume`/`Leave`/`Suspend`/`Restore`/`Remove`/`Schedule`, `invitationsList`/`Revoke`/`DecideAcceptance`, `joiningInvite`, `joinRequestsList`/`Decide`, `changesList`/`Get`/`Cancel`/`Execute`/`Object`, `operationsStatus` | Groups, memberships, invitations, requests, changes: Identity | §9 | Workspace unavailable without the binding; otherwise the affected section |
 | Authentication `2`, with §11.1 | `useAuthentication()`: principal, `isAuthenticated`, `ready`, assurance; `safeRedirectPath`; step-up screen; `AuthenticationReauthenticate` | Session and assurance: Authentication | Signed in | Signed out: nothing protected is shown |
 | Authorisation `5` | `useAuthorisation()`: assignments, grants, group access, tenant roles, changes, `requestChange`, `executeChange`, `cancelChange`, `getCommandResult`; owner components | Access: Authorisation | §9 | Access sections unavailable; membership work continues |
 | Profile `3`, with §11.1 | `useProfileNames().displayName`, `forgetProfileNames`, `useProfile().person`, `useProfile().groupMemberNames` | Names, attributes, disclosure: Profile | Directory membership and purpose | Named mode: name search unavailable, neutral labels |
-| UI | Shared components | Presentation primitives: UI | None | Composition fails |
+| UI `1` | Shared components | Presentation primitives: UI | None | Composition fails |
 | Theme Manager `SemanticPresentationTheme` `1` | Semantic classes and styles | Theme: Theme Manager | None | Unstyled but operable |
 | Error Normalisation `1` | `normaliseError` | Error projection | None | Composition fails |
 | Clock `1` | Parsing, formatting, zone resolution | Time formatting | None | Times shown as unavailable; scheduling unavailable |
@@ -740,7 +740,7 @@ type MembershipListInput = { groupId: Id,
   kinds?: ('member' | 'guest')[], states?: MembershipState[], standings?: Standing[],
   effectiveFrom?: Instant, effectiveTo?: Instant, owner?: boolean,
   sort?: 'started' | 'created' | 'state' | 'reference', direction?: 'asc' | 'desc', cursor?: string, limit?: number }
-// → Result<(MembershipRecord & { standing: Standing | null })[]>
+// → Result<(MembershipRecord & { standing: Standing | null })[]>; membershipsGet returns the same item
 ```
 
 Without `states`, ended memberships are excluded. The effective interval selects memberships whose start-to-end period overlaps it. Fields combine with AND and values with OR, before pagination, tie-broken by membership ID. HTTP repeats `kind`, `state` and `standing`. A standing filter never matches an undisclosed standing.
@@ -810,21 +810,19 @@ A deprecated item keeps working for the rest of its major version and is recorde
 
 **Status:** nothing is implemented.
 
-**Awaiting provider publication.** User's requirements are settled in §11.1. The providers' root contracts must publish them before real integration can be accepted; User must not work around a missing one with private interfaces.
+**Provider publication.** The target contracts of Identity, Profile, IAM Integration and Authentication now state the interfaces of §11.1. None of those interfaces is implemented. Real integration is accepted only against implemented providers; User must not work around a missing one with private interfaces.
 
-| Provider | To publish | Until then |
-|---|---|---|
-| Identity | Membership filters, sorts and member standing | Only substitutes meet group-wide filtering (design gate G3) |
-| Profile | Name query filters and `useProfile().groupMemberNames` | The adapter uses the published route; a query with filters is refused |
-| IAM Integration | Invitation audience operation | The host supplies `invitationDelivery`, or invitation issue is unavailable |
-| Authentication | `AuthenticationReauthenticate` property and events | Step-up by navigation |
+| Until implemented | Behaviour |
+|---|---|
+| Identity membership query | Only substitutes meet group-wide filtering (design gate G3) |
+| Profile name query filters and `groupMemberNames` | The adapter uses the published route; a query with filters is refused |
+| IAM Integration invitation audience | The host supplies `invitationDelivery`, or invitation issue is unavailable |
+| `AuthenticationReauthenticate` | Step-up by navigation |
 
 **Other open items:**
 
 | Provider | Gap | Behaviour until resolved |
 |---|---|---|
-| Identity | Invitation issue client method name is ambiguous between `joining.invite` and `invitations.invite`; no delivery status; no statement of a batch membership read | The adapter accepts either name; delivery is not shown; name matches are read individually |
-| Authorisation | No browser permission pre-query | Actions offered by record state; the source decides |
-| UI | No date input or dialog; no versioned capability contract | Accessible native elements styled with semantic classes |
+| Identity | No delivery status; no batch membership read | Delivery is not shown; name matches are read individually |
+| UI | No date input; `UiDialog` is specified but not implemented | Native elements styled with semantic classes |
 | Theme Manager | Single-call composition not yet available | Host applies the published styles |
-| Logging | No browser intake | Host-mediated `diagnostics` source |
